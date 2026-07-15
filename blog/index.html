@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>반투명 지형 아래 지하수 흐름을 3D로 — 실데이터부터 CesiumJS까지</title>
+    <style>
+      :root {
+        --bg: #f7f9fb;
+        --card: #ffffff;
+        --ink: #1f2933;
+        --muted: #64748b;
+        --line: #e3e8ee;
+        --accent: #0e7c9b;
+        --accent2: #1d6fb8;
+        --water: #3aa0ff;
+        --sand: #b08d57;
+        --warn-bg: #fff7e6;
+        --warn-line: #f0c674;
+        --code-bg: #0f1b2a;
+        --code-ink: #d6e2f0;
+        --maxw: 860px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d1420;
+          --card: #131c2b;
+          --ink: #dbe6f5;
+          --muted: #8ea3be;
+          --line: #26344a;
+          --accent: #43c9ff;
+          --accent2: #6ab7ff;
+          --warn-bg: #2a2410;
+          --warn-line: #6b5a1e;
+          --code-bg: #0a1220;
+          --code-ink: #cdd9ea;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Segoe UI", "Malgun Gothic", -apple-system, system-ui,
+          sans-serif;
+        line-height: 1.75;
+        font-size: 16px;
+      }
+      .wrap {
+        max-width: var(--maxw);
+        margin: 0 auto;
+        padding: 0 22px;
+      }
+      /* Hero */
+      header.hero {
+        background: linear-gradient(160deg, #0b2a4a 0%, #0e5a75 55%, #0e7c9b 100%);
+        color: #eaf4fb;
+        padding: 64px 0 52px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      header.hero .wrap {
+        position: relative;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 12px;
+        letter-spacing: 1.5px;
+        text-transform: uppercase;
+        color: #7fe3ff;
+        border: 1px solid rgba(127, 227, 255, 0.4);
+        border-radius: 20px;
+        padding: 4px 12px;
+        margin-bottom: 18px;
+      }
+      header.hero h1 {
+        font-size: 2.15rem;
+        line-height: 1.25;
+        margin: 0 0 14px;
+        font-weight: 800;
+      }
+      header.hero p.sub {
+        font-size: 1.08rem;
+        color: #c7e3f0;
+        margin: 0 0 8px;
+        max-width: 640px;
+      }
+      header.hero .meta {
+        margin-top: 22px;
+        font-size: 13px;
+        color: #9fc6d8;
+      }
+      /* Layout */
+      main {
+        padding: 10px 0 60px;
+      }
+      section {
+        margin: 46px 0;
+      }
+      h2 {
+        font-size: 1.5rem;
+        margin: 0 0 6px;
+        padding-top: 8px;
+        font-weight: 750;
+        letter-spacing: -0.2px;
+      }
+      h2 .n {
+        color: var(--accent);
+        font-weight: 800;
+        margin-right: 10px;
+      }
+      h3 {
+        font-size: 1.15rem;
+        margin: 30px 0 4px;
+      }
+      p {
+        margin: 12px 0;
+      }
+      a {
+        color: var(--accent2);
+      }
+      .lead {
+        font-size: 1.06rem;
+        color: var(--muted);
+      }
+      figure {
+        margin: 26px 0;
+        text-align: center;
+      }
+      figure img {
+        max-width: 100%;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: #fff;
+      }
+      figcaption {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 8px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 22px;
+        margin: 22px 0;
+      }
+      .callout {
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-line);
+        border-radius: 12px;
+        padding: 14px 18px;
+        margin: 20px 0;
+        font-size: 15px;
+      }
+      .callout b {
+        color: var(--ink);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 20px 0;
+        font-size: 14.5px;
+        overflow: hidden;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      thead th {
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+        color: var(--ink);
+        font-weight: 700;
+      }
+      tbody tr:last-child td {
+        border-bottom: none;
+      }
+      td.mono,
+      .mono {
+        font-family: "SF Mono", "Consolas", monospace;
+        font-size: 13.5px;
+      }
+      pre {
+        background: var(--code-bg);
+        color: var(--code-ink);
+        padding: 16px 18px;
+        border-radius: 12px;
+        overflow-x: auto;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      code {
+        font-family: "SF Mono", "Consolas", monospace;
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+        padding: 1px 6px;
+        border-radius: 5px;
+        font-size: 0.9em;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      @media (max-width: 640px) {
+        .grid2 {
+          grid-template-columns: 1fr;
+        }
+        header.hero h1 {
+          font-size: 1.7rem;
+        }
+      }
+      .diagram {
+        width: 100%;
+        height: auto;
+        margin: 8px 0;
+      }
+      .toc {
+        font-size: 14px;
+        columns: 2;
+        gap: 24px;
+      }
+      .toc a {
+        display: block;
+        padding: 3px 0;
+        color: var(--muted);
+        text-decoration: none;
+      }
+      .toc a:hover {
+        color: var(--accent);
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+        padding: 26px 0 60px;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 12px;
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        color: var(--accent);
+        border-radius: 6px;
+        padding: 2px 9px;
+        margin-right: 6px;
+      }
+      .kpis {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 18px 0;
+      }
+      .kpi {
+        flex: 1 1 150px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+      }
+      .kpi .v {
+        font-size: 1.5rem;
+        font-weight: 800;
+        color: var(--accent);
+        line-height: 1.1;
+      }
+      .kpi .l {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <span class="tag">Geospatial · 3D Visualization</span>
+        <h1>반투명 지형 아래 지하수 흐름을 3D로<br />— 실데이터부터 CesiumJS까지</h1>
+        <p class="sub">
+          공개된 USGS MODFLOW&nbsp;6 지하수 모델을 내려받아 FloPy로 가공하고,
+          CesiumJS의 반투명 지구 위에서 지하수면·대수층·유속벡터·입자 흐름을
+          움직이는 웹으로 만든 과정을 정리했습니다.
+        </p>
+        <div class="meta">
+          대상지: Saco River Basin / Wards Brook valley (New Hampshire &amp;
+          Maine) · 스택: Python · FloPy · CesiumJS
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="card" aria-label="목차">
+        <div class="toc">
+          <a href="#intro">1. 왜 지하수를 3D로 보는가</a>
+          <a href="#source">2. 데이터 출처 — USGS MODFLOW 6</a>
+          <a href="#pipeline">3. 가공 파이프라인 (FloPy)</a>
+          <a href="#decisions">4. 두 가지 핵심 결정</a>
+          <a href="#realdata">5. 실데이터가 말해주는 것</a>
+          <a href="#viz">6. 시각화 구현 (CesiumJS)</a>
+          <a href="#anchor">7. 가장 어려웠던 문제 — 수직 정렬</a>
+          <a href="#repro">8. 재현 방법 · 한계</a>
+        </div>
+      </section>
+
+      <!-- 1 -->
+      <section id="intro">
+        <h2><span class="n">01</span>왜 지하수를 3D로 보는가</h2>
+        <p class="lead">
+          지하수는 저수지 붕괴나 하천처럼 눈에 보이는 물길이 없습니다. 대수층
+          내부의 공극과 수리수두(hydraulic head) 차이에 의해 느리게 흐르죠.
+          그래서 지하수 “흐름”은 대부분 <b>계산의 결과</b>입니다.
+        </p>
+        <p>
+          이 프로젝트의 목표는 하나입니다 — 지형을 <b>반투명</b>하게 만들어 그
+          아래를 들여다보고, 실제 모델이 계산한 수리수두로부터 지하수면과 흐름
+          방향을 3D로 보여주는 것. 결과물은 브라우저에서 바로 도는 단일 웹
+          페이지이고, 그 안의 숫자는 합성이 아니라 미국 지질조사국(USGS)의 공개
+          모델에서 나온 실데이터입니다.
+        </p>
+        <div class="kpis">
+          <div class="kpi"><div class="v">154만</div><div class="l">모델 셀 (5층×590×524)</div></div>
+          <div class="kpi"><div class="v">30.48 m</div><div class="l">셀 해상도</div></div>
+          <div class="kpi"><div class="v">108–478 m</div><div class="l">수리수두 범위</div></div>
+          <div class="kpi"><div class="v">4개</div><div class="l">실제 양수정</div></div>
+        </div>
+      </section>
+
+      <!-- 2 -->
+      <section id="source">
+        <h2><span class="n">02</span>데이터 출처 — USGS MODFLOW 6</h2>
+        <p>
+          <b>MODFLOW</b>는 USGS가 만든 지하수 흐름 수치모델의 사실상 표준입니다.
+          대수층을 3차원 격자(layer × row × column)로 나누고, 각 셀의
+          수리수두를 유한차분법으로 풉니다. 우리가 쓴 데이터는 MODFLOW 6로 만든
+          <b>Wards Brook valley</b> 모델로, 생수·상수 취수가 하천 유량에 주는
+          영향을 평가하기 위해 구축된 것입니다.
+        </p>
+        <p>
+          데이터는 USGS ScienceBase에 공개되어 있습니다 (CC0, 인용 시 DOI 명시).
+        </p>
+        <table>
+          <tbody>
+            <tr><td style="width: 30%"><b>데이터셋</b></td><td>MODFLOW 6 datasets for a groundwater-flow model in the Saco River basin, NH &amp; ME</td></tr>
+            <tr><td><b>발행</b></td><td>Barclay, J.R., Mullaney, J.R., Carlson, C.S. (2026), USGS Data Release</td></tr>
+            <tr><td><b>DOI</b></td><td class="mono">10.5066/P1GZFYBK</td></tr>
+            <tr><td><b>ScienceBase</b></td><td class="mono">66eafa7fd34e0606a9dbaa4c</td></tr>
+            <tr><td><b>모델 버전</b></td><td>MODFLOW 6.4.2 (Newton solver)</td></tr>
+            <tr><td><b>격자</b></td><td>5개 층 × 590행 × 524열 = 1,545,800 셀 (활성 528,405)</td></tr>
+            <tr><td><b>셀 크기 / 좌표계</b></td><td>30.48 m (100 ft) · Albers Conic Equal Area (WGS84)</td></tr>
+            <tr><td><b>기간</b></td><td>2016–2021, 145 stress periods (월 단위)</td></tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          ⚠ <b>용량 주의.</b> 이 데이터셋의 핵심 압축파일은 모델 입력(<code>model.zip</code>)이
+          427&nbsp;MB, 시뮬레이션 출력(head·budget)은 시나리오당 <b>약 4.3&nbsp;GB</b>입니다.
+          이 용량 문제가 뒤에 나올 “핵심 결정 1”로 이어집니다.
+        </div>
+      </section>
+
+      <!-- 3 -->
+      <section id="pipeline">
+        <h2><span class="n">03</span>가공 파이프라인 (FloPy)</h2>
+        <p>
+          원천 데이터는 브라우저가 바로 읽을 수 없는 바이너리 격자·MODFLOW 입력
+          파일입니다. 이를 웹이 소비할 수 있는 가벼운 JSON/GeoJSON으로 바꾸는
+          3단계 Python 파이프라인을 만들었습니다. 격자 읽기는 USGS의
+          <b>FloPy</b> 라이브러리를 사용합니다.
+        </p>
+
+        <!-- 파이프라인 다이어그램 -->
+        <svg class="diagram" viewBox="0 0 860 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="파이프라인 다이어그램">
+          <defs>
+            <marker id="arr" markerWidth="10" markerHeight="10" refX="7" refY="3" orient="auto">
+              <path d="M0,0 L7,3 L0,6 Z" fill="#0e7c9b" />
+            </marker>
+            <style>
+              .b { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+              .t { fill: var(--ink); font: 600 14px 'Segoe UI','Malgun Gothic',sans-serif; }
+              .s { fill: var(--muted); font: 12px 'Consolas',monospace; }
+              .st { fill: var(--accent); font: 700 11px 'Segoe UI',sans-serif; letter-spacing:.5px; }
+              .ln { stroke: #0e7c9b; stroke-width: 2; marker-end: url(#arr); }
+            </style>
+          </defs>
+          <!-- stage boxes -->
+          <g>
+            <rect class="b" x="8" y="70" width="150" height="70" rx="10" />
+            <text class="st" x="20" y="92">SOURCE</text>
+            <text class="t" x="20" y="112">USGS ScienceBase</text>
+            <text class="s" x="20" y="130">model.zip · 427MB</text>
+
+            <rect class="b" x="188" y="70" width="150" height="70" rx="10" />
+            <text class="st" x="200" y="92">01 DOWNLOAD</text>
+            <text class="t" x="200" y="112">동적 URL 해석</text>
+            <text class="s" x="200" y="130">+ 이어받기</text>
+
+            <rect class="b" x="368" y="70" width="150" height="70" rx="10" />
+            <text class="st" x="380" y="92">02 EXTRACT</text>
+            <text class="t" x="380" y="112">FloPy 로드</text>
+            <text class="s" x="380" y="130">head·K·grid·well</text>
+
+            <rect class="b" x="548" y="70" width="150" height="70" rx="10" />
+            <text class="st" x="560" y="92">03 FLOW NET</text>
+            <text class="t" x="560" y="112">Darcy 유속장</text>
+            <text class="s" x="560" y="130">벡터·유선·엣지</text>
+
+            <rect class="b" x="710" y="70" width="142" height="70" rx="10" style="fill: color-mix(in srgb, var(--accent) 14%, var(--card));" />
+            <text class="st" x="722" y="92">FRONTEND</text>
+            <text class="t" x="722" y="112">CesiumJS</text>
+            <text class="s" x="722" y="130">JSON/GeoJSON</text>
+          </g>
+          <line class="ln" x1="158" y1="105" x2="185" y2="105" />
+          <line class="ln" x1="338" y1="105" x2="365" y2="105" />
+          <line class="ln" x1="518" y1="105" x2="545" y2="105" />
+          <line class="ln" x1="698" y1="105" x2="707" y2="105" />
+          <!-- outputs row -->
+          <text class="s" x="368" y="175">→ head_cells.parquet (52.8만 행)</text>
+          <text class="s" x="548" y="175">→ flow_edges.parquet (104만)</text>
+          <text class="s" x="368" y="196">→ water_table.json · wells.geojson</text>
+          <text class="s" x="548" y="196">→ streamlines.geojson · flow_vectors.json</text>
+        </svg>
+
+        <p>
+          FloPy의 핵심 트릭 하나: 전체 시뮬레이션을 로드하면 152&nbsp;MB짜리
+          하천(SFR) 패키지까지 파싱하느라 느립니다. 필요한 패키지만
+          <code>load_only</code>로 골라 로드하면 격자·수두·수리전도도·관정을
+          몇 초 만에 읽을 수 있습니다.
+        </p>
+        <pre><code>sim = flopy.mf6.MFSimulation.load(
+    sim_ws="data/raw/model/1_original",
+    load_only=["dis", "ic", "npf", "wel"],   # SFR 152MB 건너뜀
+)
+gwf  = sim.get_model()
+head = gwf.ic.strt.array     # (5, 590, 524) 초기수두
+k    = gwf.npf.k.array       # 수리전도도
+top  = gwf.dis.top.array     # 지표 표고
+wel  = gwf.wel.stress_period_data.get_data()  # 관정</code></pre>
+
+        <h3>산출물</h3>
+        <table>
+          <thead><tr><th>파일</th><th>내용</th><th>규모</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">head_cells.parquet</td><td>활성 셀별 수두·K·표고</td><td>528,405 행</td></tr>
+            <tr><td class="mono">flow_edges.parquet</td><td>인접 셀 방향 엣지</td><td>1,045,129</td></tr>
+            <tr><td class="mono">water_table.json</td><td>지하수면 정규 격자</td><td>140×150</td></tr>
+            <tr><td class="mono">wells.geojson</td><td>실제 관정 (양수량 포함)</td><td>4</td></tr>
+            <tr><td class="mono">streamlines.geojson</td><td>함양→배출 유선</td><td>160</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 4 -->
+      <section id="decisions">
+        <h2><span class="n">04</span>두 가지 핵심 결정</h2>
+
+        <h3>결정 1 — 4.3GB 출력을 받지 않고 “초기수두”를 쓴다</h3>
+        <p>
+          시뮬레이션이 계산한 전이(transient) head는 시나리오당 4.3&nbsp;GB,
+          다섯 시나리오면 20&nbsp;GB가 넘습니다. 개념 시연에 이걸 다 받는 건
+          비현실적이죠. 대신 모델 입력에 들어 있는 <b>초기수두(STRT)</b>를
+          사용했습니다. 이는 보정된 정적 수두면으로, 지하수면 형상과 흐름
+          방향을 보여주기에 충분하면서 <b>0.4&nbsp;GB 입력만</b>으로 확보됩니다.
+        </p>
+        <figure>
+          <img src="assets/datasize.png" alt="다운로드 용량 비교" />
+          <figcaption>
+            STRT(초기수두)는 model.zip 안에 있어 입력 다운로드만으로 얻는다 —
+            전이 head 출력 대비 1/10~1/50 용량.
+          </figcaption>
+        </figure>
+        <div class="callout">
+          전이 head가 필요하면 파이프라인은 그대로 대응합니다 —
+          <code>--with-output 1_original</code>로 4.3GB를 받고
+          <code>--hds</code> 옵션으로 실제 시뮬 head로 교체하는 훅을 넣어
+          두었습니다.
+        </div>
+
+        <h3>결정 2 — 흐름은 Darcy 법칙으로 계산한다</h3>
+        <p>
+          셀 간 면유량(cell budget)도 4.3GB 출력 안에 있습니다. 그래서 흐름장은
+          우리가 가진 수두(head)와 수리전도도(K)로부터 <b>Darcy 법칙</b>으로
+          직접 계산했습니다. 방향은 수두가 높은 곳에서 낮은 곳으로,
+          속도는 K와 수리구배(gradient)의 곱입니다.
+        </p>
+        <pre><code>q = -K · ∇h          # specific discharge (다르시 유속)
+v =  q / n_e         # 공극 유속 (n_e = 유효공극률 ≈ 0.2)</code></pre>
+        <p>
+          모델 격자는 회전이 없는 Albers 좌표라 <code>+열 = 동쪽</code>,
+          <code>−행 = 북쪽</code>으로 방향을 그대로 매핑할 수 있었습니다.
+          이렇게 얻은 유선은 함양 고지대(수두 455&nbsp;m)에서 시작해 배출
+          저지대(157&nbsp;m)로 흘러내립니다 — 물리적으로 올바른 방향이죠.
+        </p>
+      </section>
+
+      <!-- 5 -->
+      <section id="realdata">
+        <h2><span class="n">05</span>실데이터가 말해주는 것</h2>
+        <p>
+          아래 그림은 모두 위 파이프라인이 만든 <b>실제 데이터</b>를 그린
+          것입니다(합성 없음). 먼저 평면도 — 수리수두를 색으로, Darcy 유선을
+          선으로, 실제 양수정을 붉은 점으로 표시했습니다.
+        </p>
+        <figure>
+          <img src="assets/planview.png" alt="지하수면과 유선 평면도" />
+          <figcaption>
+            파란 저지대(계곡)로 유선이 수렴하고, 붉은 양수정 4개는 하천 옆
+            대수층에 몰려 있다. 이곳이 생수·상수 취수가 일어나는 지점.
+          </figcaption>
+        </figure>
+        <p>
+          수직 구조도 봅시다. 관정 지대를 지나는 남–북 단면입니다. 5개 대수층이
+          쌓여 있고, 지하수면(파란 선)이 지형을 완만하게 따라가며 북쪽으로
+          갈수록 표고가 400&nbsp;m까지 올라갑니다.
+        </p>
+        <figure>
+          <img src="assets/cross_section.png" alt="수직 단면도" />
+          <figcaption>
+            지형–대수층–지하수면의 수직 관계. 지하수면은 지표 아래에서 지형을
+            닮은 완만한 곡선을 그린다.
+          </figcaption>
+        </figure>
+        <p>
+          층마다 물이 얼마나 잘 흐르는지(수리전도도 K)도 실제 값입니다. 상부
+          충적층이 하부 기반암보다 20배 이상 투수성이 높습니다 — 지하수 흐름이
+          왜 상부 대수층에 집중되는지를 설명해 줍니다.
+        </p>
+        <figure>
+          <img src="assets/k_chart.png" alt="층별 수리전도도" />
+          <figcaption>층별 수리전도도 중앙값 (로그축).</figcaption>
+        </figure>
+      </section>
+
+      <!-- 6 -->
+      <section id="viz">
+        <h2><span class="n">06</span>시각화 구현 (CesiumJS)</h2>
+        <p>
+          왜 CesiumJS인가? 지형 <b>아래</b>를 들여다보는 반투명 지구,
+          지하 3D 객체, 수직 과장이 필요했기 때문입니다. MapLibre+deck.gl은
+          2.5D엔 훌륭하지만 “지하를 카메라로 파고드는” 표현은 Cesium이
+          자연스럽습니다.
+        </p>
+        <p>핵심은 세 가지입니다.</p>
+        <div class="grid2">
+          <div class="card">
+            <b>① 지구를 반투명하게</b>
+            <p style="margin: 8px 0 0; font-size: 14.5px; color: var(--muted)">
+              <code>globe.translucency</code>로 지표면 알파를 낮춰 지하가 드러나게
+              하고, 지하 객체가 지형에 가려지지 않도록 depth test를 끕니다.
+            </p>
+          </div>
+          <div class="card">
+            <b>② 지하수면 = 삼각형 메시</b>
+            <p style="margin: 8px 0 0; font-size: 14.5px; color: var(--muted)">
+              수두 격자를 직접 삼각형 메시(<code>Primitive</code>)로 만들어
+              반투명 파란 표면으로 렌더. 대수층·기반도 같은 방식.
+            </p>
+          </div>
+          <div class="card">
+            <b>③ 입자 이류(advection)</b>
+            <p style="margin: 8px 0 0; font-size: 14.5px; color: var(--muted)">
+              수백 개 입자를 수두 구배 <code>−∇h</code> 방향으로 매 프레임
+              이동시켜 흐름을 애니메이션. 배출부에 닿으면 함양지에서 재방출.
+            </p>
+          </div>
+          <div class="card">
+            <b>④ 실데이터 자동 감지</b>
+            <p style="margin: 8px 0 0; font-size: 14.5px; color: var(--muted)">
+              <code>./data/</code>가 있으면 실데이터 모드, 없으면 합성 모델로
+              폴백. 같은 코드가 두 모드를 모두 렌더.
+            </p>
+          </div>
+        </div>
+        <pre><code>viewer.scene.globe.translucency.enabled = true;
+viewer.scene.globe.translucency.frontFaceAlpha = 0.35;   // 지표 반투명
+viewer.scene.globe.depthTestAgainstTerrain = false;      // 지하가 안 가려지게
+viewer.scene.screenSpaceCameraController
+      .enableCollisionDetection = false;                 // 지하로 카메라 진입</code></pre>
+      </section>
+
+      <!-- 7 -->
+      <section id="anchor">
+        <h2><span class="n">07</span>가장 어려웠던 문제 — 수직 정렬</h2>
+        <p>
+          처음엔 지하수를 고정된 음수 기준면에 그리고 수직 과장을 곱했습니다.
+          그랬더니 지하수가 지형과 <b>무관하게</b> 수백~수천 미터 지하로
+          내려가, 지하수를 보려고 카메라를 넣으면 지형이 화면 밖으로 사라졌죠.
+          “지형 아래 지하수”가 아니라 “지형과 따로 노는 지하수”였습니다.
+        </p>
+
+        <svg class="diagram" viewBox="0 0 860 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="수직 정렬 전후 비교">
+          <defs>
+            <style>
+              .cap { fill: var(--ink); font: 700 13px 'Segoe UI','Malgun Gothic',sans-serif; }
+              .lbl { fill: var(--muted); font: 12px 'Segoe UI','Malgun Gothic',sans-serif; }
+              .terr { fill: none; stroke: var(--sand); stroke-width: 2.5; }
+              .wt { fill: none; stroke: var(--water); stroke-width: 2.5; }
+            </style>
+          </defs>
+          <!-- before -->
+          <text class="cap" x="20" y="24">이전 — 단절</text>
+          <rect x="20" y="34" width="380" height="196" rx="10" fill="var(--card)" stroke="var(--line)" />
+          <path class="terr" d="M40,80 Q140,55 230,78 T400,72" />
+          <text class="lbl" x="300" y="66">지형 (지표)</text>
+          <path class="wt" d="M40,200 Q140,188 230,198 T395,196" />
+          <text class="lbl" x="250" y="220">지하수 (고정 기준면, 너무 깊음)</text>
+          <line x1="120" y1="88" x2="120" y2="190" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3" />
+          <text class="lbl" x="126" y="150">큰 간극</text>
+
+          <!-- after -->
+          <text class="cap" x="460" y="24">지금 — 지표 격자에 앵커링</text>
+          <rect x="460" y="34" width="380" height="196" rx="10" fill="var(--card)" stroke="var(--line)" />
+          <path class="terr" d="M480,90 Q580,62 670,86 T840,78" />
+          <text class="lbl" x="740" y="72">지형 (모델 지표면)</text>
+          <path class="wt" d="M480,112 Q580,86 670,108 T840,100" />
+          <text class="lbl" x="700" y="128">지하수면 = head</text>
+          <path d="M480,112 Q580,86 670,108 T840,100 L840,150 Q670,158 580,150 T480,150 Z" fill="var(--water)" opacity="0.12" />
+          <text class="lbl" x="500" y="180">지표 바로 아래를 따라감</text>
+        </svg>
+
+        <p>
+          해결책은 지하수를 <b>모델 지표면 격자에 앵커링</b>하는 것이었습니다.
+          실데이터 모드에서 수두(head) 값은 곧 지하수면의 표고이므로, 지하수면을
+          <code>min(head, 지표−2m)</code>로 두면 항상 지표 바로 아래에 놓입니다.
+          수직 과장은 지형과 지하수에 <b>동일하게</b> 적용해 둘이 절대 어긋나지
+          않게 했습니다. 외부 지형 타일 로딩 성공 여부와도 무관하게 동작하도록
+          모델 지표면 격자 자체를 기준으로 삼았습니다.
+        </p>
+        <div class="callout">
+          교훈: 3D 지오시각화에서 “무엇을 기준면으로 삼는가”가 전부다. 서로 다른
+          데이터(지형·수두)를 같은 수직 좌표계로 끌어와야 비로소 “아래”가 의미를
+          가진다.
+        </div>
+      </section>
+
+      <!-- 8 -->
+      <section id="repro">
+        <h2><span class="n">08</span>재현 방법 · 한계</h2>
+        <pre><code># 1) 파이프라인 (실데이터 다운로드 → 추출 → 흐름 네트워크)
+pip install -r scripts/requirements.txt
+python scripts/01_download_data.py          # model.zip 427MB
+python scripts/02_extract_modflow.py        # 격자·수두·K·관정
+python scripts/03_build_flow_network.py     # Darcy 유속장·유선
+
+# 2) 뷰어 (실데이터 자동 감지)
+cd groundwater-flow-viewer &amp;&amp; python -m http.server 8777
+# → http://127.0.0.1:8777</code></pre>
+        <h3>한계</h3>
+        <ul>
+          <li>수두는 전이 시뮬레이션 결과가 아닌 <b>초기수두(STRT)</b> — 정적 스냅샷.</li>
+          <li>흐름은 셀 budget이 아닌 <b>Darcy 근사</b> (방향은 정확, 절대 유속은 단순화).</li>
+          <li>입자 애니메이션은 경량 이류이며 완전한 이송·확산 모델(MT3DMS 등)이 아님.</li>
+          <li>정책·교육·개념 시연용. 현장 설계/인허가 수준 분석엔 원 모델의 정식 출력을 써야 함.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <p>
+          <span class="pill">데이터</span> USGS Barclay et&nbsp;al. (2026),
+          MODFLOW 6 datasets for a groundwater-flow model in the Saco River
+          basin — DOI 10.5066/P1GZFYBK (public domain, CC0).
+        </p>
+        <p>
+          <span class="pill">스택</span> Python · FloPy · NumPy · SciPy ·
+          GeoPandas · pyproj · matplotlib · CesiumJS 1.124.
+        </p>
+        <p style="color: var(--muted)">
+          모든 그림은 위 파이프라인이 생성한 실데이터로 렌더링되었습니다.
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

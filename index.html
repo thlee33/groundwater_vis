@@ -1,0 +1,1442 @@
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>지하수 흐름 3D 시각화 · CesiumJS</title>
+
+<!--
+  지하수 흐름 네트워크 기반 3D 동적 시각화 (PoC)
+  - 반투명 3D 지형(globe translucency) 아래로 지하수 대수층 / 지하수면 / 유속벡터 / 입자 흐름을 표현
+  - 대상지: USGS Saco River Basin, NH/Maine (개념 시연용 합성 수리수두장)
+  - 데이터: 실제 MODFLOW 결과가 아닌, Darcy 법칙(q = -K·grad h) 기반 합성 head field
+    → 실데이터 연결 지점은 config.model.head(u,v) 함수 하나만 교체하면 됨
+  단일 HTML. 외부: CesiumJS(CDN), 배경 지도(OpenStreetMap 타일, 토큰 불필요)
+-->
+
+<!-- Cesium base URL은 스크립트 로드 전에 지정해야 워커/에셋이 정상 로드됨 -->
+<script>
+  window.CESIUM_BASE_URL = "https://cdn.jsdelivr.net/npm/cesium@1.124/Build/Cesium/";
+</script>
+<link
+  rel="stylesheet"
+  href="https://cdn.jsdelivr.net/npm/cesium@1.124/Build/Cesium/Widgets/widgets.css"
+/>
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.124/Build/Cesium/Cesium.js"></script>
+
+<style>
+  :root {
+    --bg: #0d1420;
+    --panel: rgba(16, 24, 38, 0.92);
+    --panel-border: rgba(120, 170, 230, 0.22);
+    --text: #dbe6f5;
+    --muted: #8ea3be;
+    --accent: #43c9ff;
+    --accent-2: #6ee7a8;
+  }
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  #cesiumContainer {
+    position: absolute;
+    inset: 0;
+  }
+  /* Cesium 기본 위젯 정리 */
+  .cesium-widget-credits {
+    font-size: 10px;
+    opacity: 0.5;
+  }
+
+  /* ---------- 좌측 컨트롤 패널 ---------- */
+  #panel {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    width: 320px;
+    max-height: calc(100% - 24px);
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+    z-index: 10;
+    font-size: 13px;
+  }
+  #panel header {
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid var(--panel-border);
+  }
+  #panel header h1 {
+    margin: 0;
+    font-size: 15px;
+    letter-spacing: 0.2px;
+  }
+  #panel header p {
+    margin: 4px 0 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .section {
+    padding: 12px 16px;
+    border-bottom: 1px solid rgba(120, 170, 230, 0.1);
+  }
+  .section h2 {
+    margin: 0 0 10px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 7px 0;
+  }
+  .row label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    flex: none;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  }
+  input[type="range"] {
+    width: 130px;
+    accent-color: var(--accent);
+  }
+  input[type="checkbox"] {
+    accent-color: var(--accent);
+    width: 15px;
+    height: 15px;
+  }
+  .val {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    min-width: 44px;
+    text-align: right;
+    font-size: 12px;
+  }
+  .slider-row {
+    display: block;
+    margin: 10px 0;
+  }
+  .slider-row .caption {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+  .slider-row input[type="range"] {
+    width: 100%;
+  }
+  button.act {
+    background: rgba(67, 201, 255, 0.12);
+    color: var(--text);
+    border: 1px solid rgba(67, 201, 255, 0.4);
+    border-radius: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    font-size: 12px;
+    flex: 1;
+    transition: background 0.15s;
+  }
+  button.act:hover {
+    background: rgba(67, 201, 255, 0.25);
+  }
+  .btn-group {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .token-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .token-row input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+  .note {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  /* ---------- 범례 ---------- */
+  #legend {
+    position: absolute;
+    bottom: 30px;
+    right: 12px;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    z-index: 10;
+    font-size: 12px;
+    width: 190px;
+  }
+  #legend h3 {
+    margin: 0 0 8px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--accent);
+  }
+  .grad {
+    height: 12px;
+    border-radius: 3px;
+    background: linear-gradient(
+      90deg,
+      #2b6cff,
+      #00d0ff,
+      #37e06a,
+      #ffd23f,
+      #ff3b30
+    );
+    margin: 4px 0;
+  }
+  .grad-labels {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-size: 10px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+    color: var(--muted);
+  }
+
+  /* ---------- 로딩/토스트 ---------- */
+  #toast {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    padding: 8px 16px;
+    border-radius: 20px;
+    z-index: 20;
+    font-size: 12px;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+  }
+  #toast.show {
+    opacity: 1;
+  }
+  .disclaimer {
+    background: rgba(255, 200, 80, 0.08);
+    border: 1px solid rgba(255, 200, 80, 0.25);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 11px;
+    color: #ffd68a;
+    line-height: 1.5;
+  }
+</style>
+
+<div id="cesiumContainer"></div>
+
+<div id="panel">
+  <header>
+    <h1>지하수 흐름 3D 시각화</h1>
+    <p>
+      반투명 지형 아래 대수층 · 지하수면 · 유속벡터 · 입자 흐름<br />
+      대상지: Saco River Basin (NH/Maine) · 개념 시연
+    </p>
+  </header>
+
+  <div class="section">
+    <h2>레이어</h2>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #7a5b3a"></span>대수층
+        volume</label
+      >
+      <input type="checkbox" id="tg-aquifer" checked />
+    </div>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #3aa0ff"></span>지하수면
+        (water table)</label
+      >
+      <input type="checkbox" id="tg-watertable" checked />
+    </div>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #43c9ff"></span
+        >유속벡터</label
+      >
+      <input type="checkbox" id="tg-vectors" checked />
+    </div>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #6ee7a8"></span>입자 흐름
+        (CA)</label
+      >
+      <input type="checkbox" id="tg-particles" checked />
+    </div>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #4fd1ff"></span>하천 (배출
+        경계)</label
+      >
+      <input type="checkbox" id="tg-river" checked />
+    </div>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #ff8a3d"></span>양수정 ·
+        영향권</label
+      >
+      <input type="checkbox" id="tg-wells" checked />
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>지형 투명도</h2>
+    <div class="slider-row">
+      <div class="caption">
+        <span>지표면 알파</span><span class="val" id="v-alpha">0.35</span>
+      </div>
+      <input type="range" id="s-alpha" min="0.05" max="1" step="0.05" value="0.35" />
+    </div>
+    <div class="note">값을 낮추면 지형이 투명해져 지하가 드러납니다.</div>
+  </div>
+
+  <div class="section">
+    <h2>표현 조절</h2>
+    <div class="slider-row">
+      <div class="caption">
+        <span>수직 과장 (Z)</span><span class="val" id="v-exag">6×</span>
+      </div>
+      <input type="range" id="s-exag" min="1" max="15" step="1" value="6" />
+    </div>
+    <div class="slider-row">
+      <div class="caption">
+        <span>입자 속도</span><span class="val" id="v-speed">1.0×</span>
+      </div>
+      <input type="range" id="s-speed" min="0" max="4" step="0.1" value="1" />
+    </div>
+    <div class="slider-row">
+      <div class="caption">
+        <span>벡터 밀도</span><span class="val" id="v-density">중</span>
+      </div>
+      <input type="range" id="s-density" min="10" max="34" step="4" value="22" />
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>카메라 · 시점</h2>
+    <div class="btn-group">
+      <button class="act" id="btn-top">지상 뷰</button>
+      <button class="act" id="btn-under">지하 집중</button>
+    </div>
+    <div class="btn-group">
+      <button class="act" id="btn-play">⏸ 일시정지</button>
+      <button class="act" id="btn-reset">입자 리셋</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>3D 지형 (기복)</h2>
+    <div class="row">
+      <label
+        ><span class="swatch" style="background: #8a7f6a"></span>입체 지형 표시
+        (기본 켜짐)</label
+      >
+      <input type="checkbox" id="tg-terrain" checked />
+    </div>
+    <div class="note">
+      토큰 없이 ArcGIS World Elevation 지형을 사용합니다. 지하수는 지형 표고를
+      따라 <b>지표면 바로 아래</b>에 정렬됩니다. 기복은 위의 <b>수직 과장(Z)</b>
+      으로 지형·지하수가 함께 강조되고, 지형이 흐리면 <b>지형 투명도</b>를
+      올리세요.
+    </div>
+    <details style="margin-top: 8px">
+      <summary class="note" style="cursor: pointer">
+        Cesium World Terrain (ion 토큰) 사용
+      </summary>
+      <div class="token-row">
+        <input
+          type="text"
+          id="ion-token"
+          placeholder="Cesium ion access token"
+        />
+        <button class="act" id="btn-terrain" style="flex: 0 0 auto">
+          적용
+        </button>
+      </div>
+    </details>
+  </div>
+
+  <div class="section">
+    <div class="disclaimer">
+      ⚠ 본 화면의 수리수두·유속·입자는 <b>합성 개념 모델</b>입니다. 실제
+      MODFLOW 6 결과가 아니며, 흐름의 정성적 패턴 시연용입니다.
+    </div>
+  </div>
+</div>
+
+<div id="legend">
+  <h3>유속 크기</h3>
+  <div class="grad"></div>
+  <div class="grad-labels"><span>느림</span><span>빠름</span></div>
+  <div class="legend-item">
+    <span class="swatch" style="background: #3aa0ff"></span> 지하수면
+  </div>
+  <div class="legend-item">
+    <span class="swatch" style="background: #6ee7a8"></span> 지하수 입자
+  </div>
+  <div class="legend-item">
+    <span class="swatch" style="background: #ff8a3d"></span> 양수 영향권
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+  "use strict";
+
+  // ============================================================
+  //  CONFIG — 대상지 및 합성 모델 파라미터
+  // ============================================================
+  const CONFIG = {
+    // Saco River Basin 근방 bbox (개념 시연용)
+    bbox: { lonW: -70.98, lonE: -70.72, latS: 43.42, latN: 43.66 },
+
+    // 지하수 높이 = 지형 표고 - 심도. 모든 값은 "지표면 아래 심도(m)".
+    elev: {
+      wtdBase: 8, // 지하수면 최소 심도(지표 아래 m)
+      wtdVar: 26, // 수두 낮을수록 깊어지는 변화폭
+      aquiferLayers: [
+        { name: "충적 대수층", topDepth: 5, botDepth: 55, color: "#caa46a", alpha: 0.14 },
+        { name: "사력층 대수층", topDepth: 55, botDepth: 140, color: "#9b8050", alpha: 0.16 },
+        { name: "기반암 대수층", topDepth: 140, botDepth: 280, color: "#6e5a3c", alpha: 0.18 },
+      ],
+    },
+
+    // 하천(배출 경계) 경로 — 정규화 uv 좌표
+    river: [
+      [0.12, 0.06],
+      [0.28, 0.28],
+      [0.46, 0.5],
+      [0.64, 0.68],
+      [0.86, 0.96],
+    ],
+
+    // 양수정 — uv 위치 + 양수량(상대)
+    wells: [
+      { u: 0.4, v: 0.45, rate: 1.0, name: "관정 GW-1" },
+      { u: 0.68, v: 0.3, rate: 0.6, name: "관정 GW-2" },
+    ],
+
+    particles: { count: 900, life: [4, 11], maxDepth: 55 },
+    surfaceGrid: 46, // 지하수면 mesh 해상도
+  };
+
+  // ============================================================
+  //  합성 수리수두장 (Darcy 흐름의 입력)
+  //    실데이터 연동 시 이 함수만 MODFLOW head 보간으로 교체
+  // ============================================================
+  let B = CONFIG.bbox; // 실데이터 로드 시 실제 도메인으로 교체됨
+
+  // ============================================================
+  //  실데이터(MODFLOW) 상태 — 없으면 합성 모델로 폴백
+  // ============================================================
+  const REAL = {
+    on: false,
+    headGrid: null, // {lonW,lonE,latS,latN,nx,ny,values[]}
+    surfGrid: null, // 모델 지표면 표고 격자
+    baseGrid: null, // 대수층 기반 표고 격자
+    meta: null,
+    streamlines: null, // GeoJSON FeatureCollection
+  };
+
+  // 정규 lon/lat 격자 bilinear 보간 (grid.values 는 row-major, ny×nx)
+  function gridSample(grid, lon, lat) {
+    const fx = ((lon - grid.lonW) / (grid.lonE - grid.lonW)) * (grid.nx - 1);
+    const fy = ((lat - grid.latS) / (grid.latN - grid.latS)) * (grid.ny - 1);
+    let i0 = Math.floor(fx),
+      j0 = Math.floor(fy);
+    i0 = Math.max(0, Math.min(grid.nx - 1, i0));
+    j0 = Math.max(0, Math.min(grid.ny - 1, j0));
+    const i1 = Math.min(grid.nx - 1, i0 + 1),
+      j1 = Math.min(grid.ny - 1, j0 + 1);
+    const tx = Math.max(0, Math.min(1, fx - i0)),
+      ty = Math.max(0, Math.min(1, fy - j0));
+    const V = grid.values;
+    const h00 = V[j0 * grid.nx + i0],
+      h10 = V[j0 * grid.nx + i1],
+      h01 = V[j1 * grid.nx + i0],
+      h11 = V[j1 * grid.nx + i1];
+    return (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
+  }
+
+  function gauss(u, v, cx, cy, s) {
+    const dx = u - cx,
+      dy = v - cy;
+    return Math.exp(-(dx * dx + dy * dy) / (2 * s * s));
+  }
+
+  // 하천까지의 최소 거리(uv 공간)
+  function distToRiver(u, v) {
+    const pts = CONFIG.river;
+    let best = Infinity;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[i + 1];
+      const dx = bx - ax,
+        dy = by - ay;
+      const len2 = dx * dx + dy * dy || 1e-9;
+      let t = ((u - ax) * dx + (v - ay) * dy) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const px = ax + t * dx,
+        py = ay + t * dy;
+      const d = Math.hypot(u - px, v - py);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  // 수리수두 head(u,v) — 값이 클수록 지하수위 높음
+  function head(u, v) {
+    // 실데이터: 실제 지하수면(초기수두 STRT) 격자 보간
+    if (REAL.on && REAL.headGrid) {
+      const [lon, lat] = uvToLonLat(u, v);
+      return gridSample(REAL.headGrid, lon, lat);
+    }
+    // --- 이하 합성 모델 ---
+    // 북(높음) → 남(낮음) 지역 경사
+    const base = 20 + 78 * (1 - v);
+    // 함양 고지대(언덕)
+    const hills =
+      46 * gauss(u, v, 0.2, 0.14, 0.11) +
+      34 * gauss(u, v, 0.82, 0.22, 0.12) +
+      28 * gauss(u, v, 0.55, 0.08, 0.1);
+    // 하천 계곡 = 배출부 (head 낮음)
+    const d = distToRiver(u, v);
+    const valley = 58 * Math.exp(-(d * d) / (2 * 0.055 * 0.055));
+    // 양수정 강하(원추형 depression)
+    let pump = 0;
+    for (const w of CONFIG.wells) {
+      const dw = Math.hypot(u - w.u, v - w.v);
+      pump += 40 * w.rate * Math.exp(-(dw * dw) / (2 * 0.05 * 0.05));
+    }
+    return Math.max(0, base + hills - valley - pump);
+  }
+
+  // 수두 구배로부터 수평 유속(방향) — v = -grad(h)
+  function velocity(u, v) {
+    const e = 0.008;
+    const dhdu = (head(u + e, v) - head(u - e, v)) / (2 * e);
+    const dhdv = (head(u, v + e) - head(u, v - e)) / (2 * e);
+    return { vx: -dhdu, vy: -dhdv, speed: Math.hypot(dhdu, dhdv) };
+  }
+
+  // ---------- 표고/심도 기반 지하수 높이 ----------
+  const SN = CONFIG.surfaceGrid; // 표고 샘플 격자 크기
+  let SURF = null; // 샘플된 지형 표고 (m, 미과장). null이면 0(타원체)
+  let HEAD_MAX = 1;
+
+  // 지형 표고 보간 (미과장 m)
+  //  실데이터: 모델 지표면 격자(layers.surface)를 사용 → 지형 샘플링과 무관하게
+  //  지하수를 실제 지표 아래에 안정적으로 정렬.
+  function surfAt(u, v) {
+    if (REAL.on && REAL.surfGrid) {
+      const [lon, lat] = uvToLonLat(u, v);
+      return gridSample(REAL.surfGrid, lon, lat);
+    }
+    if (!SURF) return 0;
+    const fi = u * (SN - 1),
+      fj = v * (SN - 1);
+    let i0 = Math.max(0, Math.min(SN - 1, Math.floor(fi)));
+    let j0 = Math.max(0, Math.min(SN - 1, Math.floor(fj)));
+    const i1 = Math.min(SN - 1, i0 + 1),
+      j1 = Math.min(SN - 1, j0 + 1);
+    const tu = fi - i0,
+      tv = fj - j0;
+    const h00 = SURF[j0 * SN + i0],
+      h10 = SURF[j0 * SN + i1],
+      h01 = SURF[j1 * SN + i0],
+      h11 = SURF[j1 * SN + i1];
+    return (
+      (h00 * (1 - tu) + h10 * tu) * (1 - tv) +
+      (h01 * (1 - tu) + h11 * tu) * tv
+    );
+  }
+
+  // 지하수면 심도(지표 아래 m): 수두 높을수록 얕음
+  function wtd(u, v) {
+    const hn = head(u, v) / HEAD_MAX;
+    return CONFIG.elev.wtdBase + (1 - hn) * CONFIG.elev.wtdVar;
+  }
+
+  // 미과장 지하수면 표고(m).
+  //  실데이터: head(=수두)가 곧 지하수면 표고. 지표 아래로 클램프.
+  //  합성: 지표 - 심도(wtd)
+  function waterTableElevM(u, v) {
+    if (REAL.on && REAL.headGrid) {
+      let h = head(u, v);
+      if (REAL.surfGrid || SURF) h = Math.min(h, surfAt(u, v) - 2);
+      return h;
+    }
+    return surfAt(u, v) - wtd(u, v);
+  }
+
+  // 최종 표시 높이 (수직 과장 EXAG 포함, 타원체 기준 m)
+  function surfZ(u, v) {
+    return surfAt(u, v) * EXAG;
+  }
+  function waterTableZ(u, v) {
+    return waterTableElevM(u, v) * EXAG;
+  }
+  function depthZ(u, v, depthM) {
+    return (surfAt(u, v) - depthM) * EXAG;
+  }
+
+  // ============================================================
+  //  좌표 변환 헬퍼
+  // ============================================================
+  function uvToLonLat(u, v) {
+    return [B.lonW + u * (B.lonE - B.lonW), B.latS + v * (B.latN - B.latS)];
+  }
+  const M_PER_DEG_LAT = 110540;
+  let M_PER_DEG_LON = 111320 * Math.cos((((B.latS + B.latN) / 2) * Math.PI) / 180);
+  function recomputeScales() {
+    M_PER_DEG_LON =
+      111320 * Math.cos((((B.latS + B.latN) / 2) * Math.PI) / 180);
+  }
+  function regionWidthM() {
+    return (B.lonE - B.lonW) * M_PER_DEG_LON;
+  }
+  function regionHeightM() {
+    return (B.latN - B.latS) * M_PER_DEG_LAT;
+  }
+  function metersToLonLat(lon, lat, dE, dN) {
+    return [lon + dE / M_PER_DEG_LON, lat + dN / M_PER_DEG_LAT];
+  }
+
+  // 유속 크기 → 색상 (blue→cyan→green→yellow→red)
+  const CMAP = [
+    [0.0, [43, 108, 255]],
+    [0.25, [0, 208, 255]],
+    [0.5, [55, 224, 106]],
+    [0.75, [255, 210, 63]],
+    [1.0, [255, 59, 48]],
+  ];
+  function speedColor(t, alpha) {
+    t = Math.max(0, Math.min(1, t));
+    for (let i = 0; i < CMAP.length - 1; i++) {
+      const [t0, c0] = CMAP[i];
+      const [t1, c1] = CMAP[i + 1];
+      if (t <= t1) {
+        const f = (t - t0) / (t1 - t0);
+        return Cesium.Color.fromBytes(
+          Math.round(c0[0] + (c1[0] - c0[0]) * f),
+          Math.round(c0[1] + (c1[1] - c0[1]) * f),
+          Math.round(c0[2] + (c1[2] - c0[2]) * f),
+          Math.round((alpha ?? 1) * 255)
+        );
+      }
+    }
+    return Cesium.Color.RED;
+  }
+
+  // 최대 유속·수두(정규화용) — 실데이터 로드 후 재계산
+  let SPEED_MAX = 1;
+  function calcStats() {
+    let sm = 0,
+      hm = 0;
+    for (let i = 0; i <= 60; i++)
+      for (let j = 0; j <= 60; j++) {
+        const u = i / 60,
+          v = j / 60;
+        const s = velocity(u, v).speed;
+        if (isFinite(s) && s > sm) sm = s;
+        const h = head(u, v);
+        if (isFinite(h) && h > hm) hm = h;
+      }
+    // 실데이터는 극단 유속(고K 셀)이 많아 상위 백분위로 정규화
+    SPEED_MAX = (REAL.on ? sm * 0.12 : sm) || 1;
+    HEAD_MAX = hm || 1;
+  }
+  calcStats();
+
+  // ============================================================
+  //  Cesium Viewer 초기화 (Ion 토큰 불필요)
+  // ============================================================
+  Cesium.Ion.defaultAccessToken = ""; // Ion 요청 방지
+
+  const viewer = new Cesium.Viewer("cesiumContainer", {
+    baseLayer: false, // 기본 Ion 이미지 레이어 비활성화
+    baseLayerPicker: false,
+    geocoder: false,
+    homeButton: false,
+    sceneModePicker: false,
+    navigationHelpButton: false,
+    fullscreenButton: false,
+    timeline: false,
+    animation: false,
+    infoBox: true,
+    selectionIndicator: true,
+  });
+
+  // 배경 지도: OpenStreetMap (토큰 불필요)
+  viewer.imageryLayers.addImageryProvider(
+    new Cesium.UrlTemplateImageryProvider({
+      url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      credit: "© OpenStreetMap contributors",
+      maximumLevel: 18,
+    })
+  );
+
+  const scene = viewer.scene;
+  const globe = scene.globe;
+  globe.baseColor = Cesium.Color.fromCssColorString("#20303f");
+  globe.showGroundAtmosphere = false;
+  globe.depthTestAgainstTerrain = false; // 지하 객체가 지형에 가려지지 않도록
+  scene.screenSpaceCameraController.enableCollisionDetection = false; // 지하 진입 허용
+  scene.highDynamicRange = false;
+  scene.fog.enabled = false;
+
+  // 지형 반투명 설정 (계획서 8.2)
+  globe.translucency.enabled = true;
+  globe.translucency.frontFaceAlpha = 0.35;
+  globe.translucency.backFaceAlpha = 0.0;
+
+  // ============================================================
+  //  레이어 컨테이너
+  // ============================================================
+  const layers = {
+    river: new Cesium.CustomDataSource("river"),
+    wells: new Cesium.CustomDataSource("wells"),
+    vectors: new Cesium.CustomDataSource("vectors"),
+  };
+  for (const k in layers) viewer.dataSources.add(layers[k]);
+
+  let waterTablePrimitive = null; // Primitive (mesh)
+  const particleCollection = scene.primitives.add(
+    new Cesium.PointPrimitiveCollection()
+  );
+
+  let EXAG = 6; // 수직 과장 (지형·지하수 공통)
+  let aquiferPrimitives = [];
+
+  // 표고/심도를 따라가는 표면 mesh 생성 (지하수면·대수층 top 공용)
+  function makeSurfaceMesh(zFn, cssColor, alpha) {
+    const n = CONFIG.surfaceGrid;
+    const positions = [];
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const u = i / (n - 1),
+          v = j / (n - 1);
+        const [lon, lat] = uvToLonLat(u, v);
+        const c = Cesium.Cartesian3.fromDegrees(lon, lat, zFn(u, v));
+        positions.push(c.x, c.y, c.z);
+      }
+    }
+    const indices = [];
+    for (let j = 0; j < n - 1; j++) {
+      for (let i = 0; i < n - 1; i++) {
+        const a = j * n + i,
+          b = a + 1,
+          c = a + n,
+          d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geometry = new Cesium.Geometry({
+      attributes: {
+        position: new Cesium.GeometryAttribute({
+          componentDatatype: Cesium.ComponentDatatype.DOUBLE,
+          componentsPerAttribute: 3,
+          values: new Float64Array(positions),
+        }),
+      },
+      indices: new Uint32Array(indices),
+      primitiveType: Cesium.PrimitiveType.TRIANGLES,
+      boundingSphere: Cesium.BoundingSphere.fromVertices(positions),
+    });
+    const instance = new Cesium.GeometryInstance({
+      geometry,
+      attributes: {
+        color: Cesium.ColorGeometryInstanceAttribute.fromColor(
+          Cesium.Color.fromCssColorString(cssColor).withAlpha(alpha)
+        ),
+      },
+    });
+    return new Cesium.Primitive({
+      geometryInstances: instance,
+      appearance: new Cesium.PerInstanceColorAppearance({
+        flat: true,
+        translucent: true,
+        closed: false,
+      }),
+      asynchronous: false,
+    });
+  }
+
+  // ---------- 지하수면 mesh ----------
+  function buildWaterTable() {
+    if (waterTablePrimitive) {
+      scene.primitives.remove(waterTablePrimitive);
+      waterTablePrimitive = null;
+    }
+    waterTablePrimitive = makeSurfaceMesh(
+      (u, v) => waterTableZ(u, v),
+      "#3aa0ff",
+      0.42
+    );
+    waterTablePrimitive.show = document.getElementById("tg-watertable").checked;
+    scene.primitives.add(waterTablePrimitive);
+  }
+
+  // ---------- 대수층 volume (층별 top surface mesh, 지표 추종) ----------
+  function buildAquifer() {
+    for (const p of aquiferPrimitives) scene.primitives.remove(p);
+    aquiferPrimitives = [];
+    const show = document.getElementById("tg-aquifer").checked;
+    const L = CONFIG.elev.aquiferLayers;
+    for (const layer of L) {
+      const prim = makeSurfaceMesh(
+        (u, v) => depthZ(u, v, layer.topDepth),
+        layer.color,
+        layer.alpha
+      );
+      prim.show = show;
+      scene.primitives.add(prim);
+      aquiferPrimitives.push(prim);
+    }
+    // 최하부 바닥면 (대수층 두께감)
+    const last = L[L.length - 1];
+    const floor = makeSurfaceMesh(
+      (u, v) => depthZ(u, v, last.botDepth),
+      last.color,
+      last.alpha
+    );
+    floor.show = show;
+    scene.primitives.add(floor);
+    aquiferPrimitives.push(floor);
+  }
+
+  // ---------- 하천 / 유선 ----------
+  function lonLatToUV(lon, lat) {
+    return [
+      (lon - B.lonW) / (B.lonE - B.lonW),
+      (lat - B.latS) / (B.latN - B.latS),
+    ];
+  }
+
+  function buildRiver() {
+    layers.river.entities.removeAll();
+    // 실데이터: MODFLOW head로부터 추적한 실제 유선(streamline) 표시
+    if (REAL.on && REAL.streamlines) {
+      const feats = REAL.streamlines.features;
+      const stepF = Math.max(1, Math.floor(feats.length / 90)); // 최대 ~90개
+      for (let fi = 0; fi < feats.length; fi += stepF) {
+        const coords = feats[fi].geometry.coordinates;
+        const pos = [];
+        for (let k = 0; k < coords.length; k += 3) {
+          // 3점마다
+          const [lon, lat] = coords[k];
+          const [u, v] = lonLatToUV(lon, lat);
+          pos.push(
+            Cesium.Cartesian3.fromDegrees(lon, lat, waterTableZ(u, v) - 2 * EXAG)
+          );
+        }
+        if (pos.length < 3) continue;
+        layers.river.entities.add({
+          polyline: {
+            positions: pos,
+            width: 2.5,
+            material: Cesium.Color.fromCssColorString("#7fe3ff").withAlpha(0.6),
+          },
+        });
+      }
+      return;
+    }
+    // 합성 하천(배출 경계)
+    const positions = CONFIG.river.map(([u, v]) => {
+      const [lon, lat] = uvToLonLat(u, v);
+      return Cesium.Cartesian3.fromDegrees(lon, lat, surfZ(u, v) + 4 * EXAG);
+    });
+    layers.river.entities.add({
+      name: "하천 (지하수 배출 경계)",
+      polyline: {
+        positions,
+        width: 6,
+        material: new Cesium.PolylineGlowMaterialProperty({
+          color: Cesium.Color.fromCssColorString("#4fd1ff"),
+          glowPower: 0.3,
+        }),
+        clampToGround: false,
+      },
+    });
+  }
+
+  // ---------- 양수정 + 영향권(cone of depression) ----------
+  function buildWells() {
+    layers.wells.entities.removeAll();
+    for (const w of CONFIG.wells) {
+      const [lon, lat] = uvToLonLat(w.u, w.v);
+      const wtTop = waterTableZ(w.u, w.v);
+      const wellHead = surfZ(w.u, w.v) + 25 * EXAG;
+      const bottom = depthZ(w.u, w.v, 260);
+      // 케이싱
+      layers.wells.entities.add({
+        name: w.name,
+        description: `<b>${w.name}</b><br>상대 양수량: ${w.rate}<br>주변 수위 강하(원추형 영향권) 표시`,
+        polyline: {
+          positions: [
+            Cesium.Cartesian3.fromDegrees(lon, lat, wellHead),
+            Cesium.Cartesian3.fromDegrees(lon, lat, bottom),
+          ],
+          width: 4,
+          material: Cesium.Color.fromCssColorString("#ff8a3d"),
+        },
+      });
+      // 지표 아이콘
+      layers.wells.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, wellHead),
+        point: {
+          pixelSize: 11,
+          color: Cesium.Color.fromCssColorString("#ff8a3d"),
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 2,
+        },
+        label: {
+          text: w.name,
+          font: "12px Segoe UI",
+          fillColor: Cesium.Color.WHITE,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          outlineWidth: 3,
+          outlineColor: Cesium.Color.BLACK,
+          pixelOffset: new Cesium.Cartesian2(0, -18),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
+      });
+      // 영향권: 물이 빠지는 원추형 (위가 넓고 아래로 수렴)
+      const coneTop = wtTop;
+      const coneBot = wtTop - 90 * EXAG;
+      layers.wells.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(
+          lon,
+          lat,
+          (coneTop + coneBot) / 2
+        ),
+        cylinder: {
+          length: coneTop - coneBot,
+          topRadius: 1400 * w.rate,
+          bottomRadius: 60,
+          material: Cesium.Color.fromCssColorString("#ff8a3d").withAlpha(0.14),
+          outline: true,
+          outlineColor: Cesium.Color.fromCssColorString("#ff8a3d").withAlpha(0.4),
+        },
+      });
+    }
+  }
+
+  // ---------- 유속벡터 (arrow polylines) ----------
+  function buildVectors(density) {
+    layers.vectors.entities.removeAll();
+    const n = density;
+    for (let j = 1; j < n; j++) {
+      for (let i = 1; i < n; i++) {
+        const u = i / n,
+          v = j / n;
+        const vel = velocity(u, v);
+        const t = vel.speed / SPEED_MAX;
+        if (t < 0.06) continue; // 노이즈 제거(임계값)
+        const [lon, lat] = uvToLonLat(u, v);
+        const z = waterTableZ(u, v) - 4 * EXAG;
+        // 방향 정규화 후 미터 길이
+        const mag = Math.hypot(vel.vx, vel.vy) || 1e-9;
+        const len = 220 + 900 * t; // m
+        const dE = (vel.vx / mag) * len;
+        const dN = (vel.vy / mag) * len;
+        const [lon2, lat2] = metersToLonLat(lon, lat, dE, dN);
+        layers.vectors.entities.add({
+          description: `<b>유속벡터</b><br>수리수두: ${head(u, v).toFixed(1)}<br>상대 유속: ${(t).toFixed(2)}`,
+          polyline: {
+            positions: [
+              Cesium.Cartesian3.fromDegrees(lon, lat, z),
+              Cesium.Cartesian3.fromDegrees(lon2, lat2, z),
+            ],
+            width: 7,
+            material: new Cesium.PolylineArrowMaterialProperty(
+              speedColor(t, 0.9)
+            ),
+          },
+        });
+      }
+    }
+  }
+
+  // ============================================================
+  //  입자 흐름 (경량 CA / advection)
+  // ============================================================
+  const particles = [];
+  function spawnParticle(p) {
+    // 함양 고지대(북부 + 언덕)에서 방출
+    let u, v;
+    for (let k = 0; k < 12; k++) {
+      u = Math.random();
+      v = Math.random() * 0.5; // 북쪽 절반 위주
+      if (head(u, v) > 55) break;
+    }
+    p.u = u;
+    p.v = v;
+    p.depth = 4 + Math.random() * 10;
+    p.age = 0;
+    p.life =
+      CONFIG.particles.life[0] +
+      Math.random() * (CONFIG.particles.life[1] - CONFIG.particles.life[0]);
+  }
+  function initParticles() {
+    particles.length = 0;
+    particleCollection.removeAll();
+    for (let i = 0; i < CONFIG.particles.count; i++) {
+      const p = {};
+      spawnParticle(p);
+      p.age = Math.random() * p.life; // 초기 위상 분산
+      p.prim = particleCollection.add({
+        position: Cesium.Cartesian3.fromDegrees(0, 0, -99999),
+        pixelSize: 5,
+        color: Cesium.Color.fromCssColorString("#6ee7a8"),
+      });
+      particles.push(p);
+    }
+  }
+
+  function updateParticles(dt) {
+    const step = dt * 0.06 * SPEED_MULT;
+    for (const p of particles) {
+      const vel = velocity(p.u, p.v);
+      const mag = Math.hypot(vel.vx, vel.vy) || 1e-9;
+      p.u += (vel.vx / mag) * step * (0.3 + vel.speed / SPEED_MAX);
+      p.v += (vel.vy / mag) * step * (0.3 + vel.speed / SPEED_MAX);
+      p.age += dt * SPEED_MULT;
+
+      // 수직: 하천 가까우면 상승(배출), 멀면 하강(함양)
+      const dRiver = distToRiver(p.u, p.v);
+      const targetDepth = Math.min(
+        CONFIG.particles.maxDepth,
+        dRiver * 220
+      );
+      p.depth += (targetDepth - p.depth) * 0.05;
+
+      const out =
+        p.u < 0.02 ||
+        p.u > 0.98 ||
+        p.v < 0.02 ||
+        p.v > 0.98 ||
+        dRiver < 0.02 ||
+        p.age > p.life;
+
+      if (out) {
+        spawnParticle(p);
+        p.prim.show = false;
+        continue;
+      }
+      const [lon, lat] = uvToLonLat(p.u, p.v);
+      const z = (waterTableElevM(p.u, p.v) - p.depth) * EXAG;
+      p.prim.position = Cesium.Cartesian3.fromDegrees(lon, lat, z);
+      p.prim.show = PARTICLES_ON;
+      // 색: 나이에 따른 페이드 + 속도 반영
+      const fade = 1 - p.age / p.life;
+      const t = vel.speed / SPEED_MAX;
+      p.prim.color = speedColor(
+        0.35 + t * 0.6,
+        0.25 + 0.75 * Math.max(0, fade)
+      );
+      p.prim.pixelSize = 4 + 3 * t;
+    }
+  }
+
+  // ============================================================
+  //  씬 재구성
+  // ============================================================
+  let SPEED_MULT = 1;
+  let PARTICLES_ON = true;
+
+  function rebuildStatic() {
+    buildWaterTable();
+    buildAquifer();
+    buildWells();
+    buildVectors(+document.getElementById("s-density").value);
+    buildRiver();
+    applyLayerToggles();
+  }
+
+  function applyLayerToggles() {
+    const aq = document.getElementById("tg-aquifer").checked;
+    for (const p of aquiferPrimitives) p.show = aq;
+    layers.river.show = document.getElementById("tg-river").checked;
+    layers.wells.show = document.getElementById("tg-wells").checked;
+    layers.vectors.show = document.getElementById("tg-vectors").checked;
+    if (waterTablePrimitive)
+      waterTablePrimitive.show =
+        document.getElementById("tg-watertable").checked;
+    PARTICLES_ON = document.getElementById("tg-particles").checked;
+  }
+
+  // ============================================================
+  //  카메라
+  // ============================================================
+  let [clon, clat] = uvToLonLat(0.5, 0.5);
+  function setBBox(bbox) {
+    B = bbox;
+    recomputeScales();
+    [clon, clat] = uvToLonLat(0.5, 0.5);
+  }
+  function centerSurfZ() {
+    return surfAt(0.5, 0.5) * EXAG;
+  }
+  function flyTop() {
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(
+        clon,
+        clat - 0.11,
+        centerSurfZ() + 13000
+      ),
+      orientation: {
+        heading: 0,
+        pitch: Cesium.Math.toRadians(-40),
+        roll: 0,
+      },
+      duration: 1.6,
+    });
+  }
+  function flyUnder() {
+    // 지하 집중: 지형 더 투명하게 + 지표 높이에서 낮은 각도로 관찰
+    const s = document.getElementById("s-alpha");
+    s.value = "0.2";
+    s.dispatchEvent(new Event("input"));
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(
+        clon,
+        clat - 0.045,
+        centerSurfZ() + 2200
+      ),
+      orientation: {
+        heading: Cesium.Math.toRadians(8),
+        pitch: Cesium.Math.toRadians(-16),
+        roll: 0,
+      },
+      duration: 1.8,
+    });
+  }
+
+  // ============================================================
+  //  UI 바인딩
+  // ============================================================
+  function toast(msg) {
+    const t = document.getElementById("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+
+  // 레이어 토글
+  ["aquifer", "watertable", "vectors", "particles", "river", "wells"].forEach(
+    (k) => {
+      document
+        .getElementById("tg-" + k)
+        .addEventListener("change", applyLayerToggles);
+    }
+  );
+
+  // 투명도
+  const sAlpha = document.getElementById("s-alpha");
+  sAlpha.addEventListener("input", () => {
+    const a = +sAlpha.value;
+    globe.translucency.frontFaceAlpha = a;
+    document.getElementById("v-alpha").textContent = a.toFixed(2);
+  });
+
+  // 수직 과장 (지형 + 지하수 동시 적용)
+  const sExag = document.getElementById("s-exag");
+  sExag.addEventListener("input", () => {
+    EXAG = +sExag.value;
+    document.getElementById("v-exag").textContent = EXAG + "×";
+    scene.verticalExaggeration = EXAG; // 지형 기복도 동일 과장
+    rebuildStatic();
+  });
+
+  // 입자 속도
+  const sSpeed = document.getElementById("s-speed");
+  sSpeed.addEventListener("input", () => {
+    SPEED_MULT = +sSpeed.value;
+    document.getElementById("v-speed").textContent = SPEED_MULT.toFixed(1) + "×";
+  });
+
+  // 벡터 밀도
+  const sDensity = document.getElementById("s-density");
+  sDensity.addEventListener("input", () => {
+    const d = +sDensity.value;
+    document.getElementById("v-density").textContent =
+      d <= 14 ? "저" : d <= 26 ? "중" : "고";
+    buildVectors(d);
+    applyLayerToggles();
+  });
+
+  // 카메라 버튼
+  document.getElementById("btn-top").addEventListener("click", flyTop);
+  document.getElementById("btn-under").addEventListener("click", flyUnder);
+
+  // 재생/일시정지
+  let PLAYING = true;
+  document.getElementById("btn-play").addEventListener("click", (e) => {
+    PLAYING = !PLAYING;
+    e.target.textContent = PLAYING ? "⏸ 일시정지" : "▶ 재생";
+  });
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    initParticles();
+    toast("입자를 함양지대에서 재방출했습니다");
+  });
+
+  // ---------- 3D 지형 (기복) ----------
+  const ellipsoidTerrain = new Cesium.EllipsoidTerrainProvider();
+  let arcgisTerrainCache = null;
+  scene.verticalExaggerationRelativeHeight = 0; // 해수면 기준 과장
+  scene.verticalExaggeration = EXAG; // 지형 기복도 지하수와 동일 과장
+
+  // 활성 지형에서 표고 격자를 샘플링한 뒤 지하수 레이어를 지표면에 맞춰 재구성
+  async function sampleSurfaceAndRebuild() {
+    const carts = [];
+    for (let j = 0; j < SN; j++)
+      for (let i = 0; i < SN; i++) {
+        const [lon, lat] = uvToLonLat(i / (SN - 1), j / (SN - 1));
+        carts.push(Cesium.Cartographic.fromDegrees(lon, lat));
+      }
+    try {
+      const res = await Cesium.sampleTerrainMostDetailed(
+        viewer.terrainProvider,
+        carts
+      );
+      const arr = new Float32Array(SN * SN);
+      for (let k = 0; k < res.length; k++) arr[k] = res[k].height || 0;
+      SURF = arr;
+    } catch (e) {
+      console.warn("표고 샘플 실패, 타원체 기준 사용", e);
+      SURF = null;
+    }
+    rebuildStatic();
+    flyTop();
+  }
+
+  async function enableTerrain() {
+    try {
+      if (!arcgisTerrainCache) {
+        arcgisTerrainCache =
+          await Cesium.ArcGISTiledElevationTerrainProvider.fromUrl(
+            "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer"
+          );
+      }
+      viewer.terrainProvider = arcgisTerrainCache;
+      scene.verticalExaggeration = EXAG;
+      if (globe.translucency.frontFaceAlpha < 0.4) {
+        sAlpha.value = "0.55";
+        sAlpha.dispatchEvent(new Event("input"));
+      }
+      await sampleSurfaceAndRebuild();
+      toast("3D 지형 적용됨 · 지하수가 지표 아래로 정렬됩니다");
+    } catch (err) {
+      console.error(err);
+      toast("지형 로드 실패 (네트워크 확인)");
+      document.getElementById("tg-terrain").checked = false;
+    }
+  }
+
+  async function disableTerrain() {
+    viewer.terrainProvider = ellipsoidTerrain;
+    SURF = null; // 타원체 기준(표고 0)
+    rebuildStatic();
+    flyTop();
+  }
+
+  document.getElementById("tg-terrain").addEventListener("change", (e) => {
+    if (e.target.checked) enableTerrain();
+    else disableTerrain();
+  });
+
+  // Cesium World Terrain (ion 토큰) — 고급 옵션
+  document.getElementById("btn-terrain").addEventListener("click", async () => {
+    const token = document.getElementById("ion-token").value.trim();
+    if (!token) {
+      toast("토큰을 입력하세요");
+      return;
+    }
+    try {
+      Cesium.Ion.defaultAccessToken = token;
+      const terrain = await Cesium.CesiumTerrainProvider.fromIonAssetId(1);
+      viewer.terrainProvider = terrain;
+      document.getElementById("tg-terrain").checked = true;
+      scene.verticalExaggeration = EXAG;
+      if (globe.translucency.frontFaceAlpha < 0.4) {
+        sAlpha.value = "0.55";
+        sAlpha.dispatchEvent(new Event("input"));
+      }
+      await sampleSurfaceAndRebuild();
+      toast("Cesium World Terrain 적용됨");
+    } catch (err) {
+      console.error(err);
+      toast("지형 적용 실패 — 토큰을 확인하세요");
+    }
+  });
+
+  // ============================================================
+  //  애니메이션 루프
+  // ============================================================
+  let lastTime = performance.now();
+  viewer.clock.onTick.addEventListener(() => {
+    const now = performance.now();
+    let dt = (now - lastTime) / 1000;
+    lastTime = now;
+    if (dt > 0.1) dt = 0.1; // 큰 프레임 점프 방지
+    if (PLAYING && SPEED_MULT > 0) updateParticles(dt);
+  });
+
+  // ============================================================
+  //  실데이터(MODFLOW) 로드 — public/data 를 뷰어 폴더로 복사한 ./data/
+  // ============================================================
+  async function loadRealData() {
+    try {
+      const base = "./data/";
+      const [meta, wt, wells] = await Promise.all([
+        fetch(base + "model_meta.json").then((r) =>
+          r.ok ? r.json() : Promise.reject("no meta")
+        ),
+        fetch(base + "water_table.json").then((r) => r.json()),
+        fetch(base + "wells.geojson").then((r) => r.json()),
+      ]);
+      const streams = await fetch(base + "streamlines.geojson")
+        .then((r) => r.json())
+        .catch(() => null);
+      const lyrs = await fetch(base + "layers.json")
+        .then((r) => r.json())
+        .catch(() => null);
+
+      REAL.meta = meta;
+      REAL.headGrid = wt; // {lonW..latN,nx,ny,values}
+      REAL.surfGrid = lyrs ? lyrs.surface : null;
+      REAL.baseGrid = lyrs ? lyrs.bedrock_base : null;
+      REAL.streamlines = streams;
+      REAL.on = true;
+      setBBox(meta.bbox);
+
+      // 실제 관정 → CONFIG.wells (uv 위치 + 상대 양수량)
+      let qmax = 1;
+      for (const f of wells.features)
+        qmax = Math.max(qmax, Math.abs(f.properties.q_m3d || 0));
+      CONFIG.wells = wells.features.map((f, i) => {
+        const [lon, lat] = f.geometry.coordinates;
+        const [u, v] = lonLatToUV(lon, lat);
+        const q = Math.abs(f.properties.q_m3d || 0);
+        return {
+          u,
+          v,
+          rate: Math.max(0.2, Math.min(1, q / qmax)),
+          name: "관정 " + (i + 1) + (q > 1 ? ` (${Math.round(q)} m³/d)` : ""),
+        };
+      });
+
+      // UI 문구 갱신
+      const hp = document.querySelector("#panel header p");
+      if (hp)
+        hp.innerHTML =
+          "실데이터: USGS MODFLOW 6 · Wards Brook (Saco)<br>초기수두 · Darcy 유선 · 실제 관정 · 격자 " +
+          meta.grid.nrow +
+          "×" +
+          meta.grid.ncol;
+      const disc = document.querySelector(".disclaimer");
+      if (disc)
+        disc.innerHTML =
+          "실데이터: USGS Wards Brook <b>MODFLOW 6</b> 모델의 초기수두(STRT)·실제 관정·Darcy 유선. 유속·입자 애니메이션은 수두구배 기반 시각화입니다.";
+      return true;
+    } catch (e) {
+      console.warn("실데이터 없음 → 합성 모델 사용", e);
+      return false;
+    }
+  }
+
+  // ============================================================
+  //  기동
+  // ============================================================
+  // 브라우저가 복원한 슬라이더 값과 내부 상태를 동기화 (reload 시 불일치 방지)
+  EXAG = +sExag.value;
+  document.getElementById("v-exag").textContent = EXAG + "×";
+  scene.verticalExaggeration = EXAG;
+  SPEED_MULT = +sSpeed.value;
+  document.getElementById("v-speed").textContent = SPEED_MULT.toFixed(1) + "×";
+  globe.translucency.frontFaceAlpha = +sAlpha.value;
+  document.getElementById("v-alpha").textContent = (+sAlpha.value).toFixed(2);
+
+  rebuildStatic(); // SURF=null(표고 0) 기준으로 즉시 1차 렌더
+  initParticles();
+  flyTop();
+
+  // 디버그/검증용 전역 노출 (개발 편의)  [boot 아래에서 gwDebug 정의]
+  window.gwViewer = viewer;
+  window.gwParticles = particles;
+  window.gwState = () => ({ EXAG, hasSurf: !!SURF, ve: scene.verticalExaggeration });
+  window.gwDebug = {
+    surfAt,
+    waterTableZ,
+    depthZ,
+    rebuildStatic,
+    // 합성 표고 주입(테스트): fn(u,v)->미터
+    injectSurf(fn) {
+      const a = new Float32Array(SN * SN);
+      for (let j = 0; j < SN; j++)
+        for (let i = 0; i < SN; i++)
+          a[j * SN + i] = fn(i / (SN - 1), j / (SN - 1));
+      SURF = a;
+      rebuildStatic();
+    },
+  };
+
+  // 실데이터 로드 → 즉시 렌더(지형 샘플링과 독립) → 지형은 뒤에서 정제
+  (async function boot() {
+    const real = await loadRealData();
+    if (real) {
+      calcStats(); // 실 head로 정규화 재계산
+      rebuildStatic(); // 모델 지표면 격자 기준으로 실데이터 렌더
+      initParticles();
+      flyTop();
+      toast("실데이터: USGS Wards Brook MODFLOW 6 · '지하 집중'으로 관찰");
+    } else {
+      toast("합성 모델 · 반투명 3D 지형 아래로 지하수가 흐릅니다");
+    }
+    // 3D 지형(globe)은 배경 컨텍스트로만 켠다 — await 하지 않음(샘플링이 늦어도
+    // 실데이터는 이미 렌더됨). 실데이터는 모델 지표면 격자에 앵커링됨.
+    if (document.getElementById("tg-terrain").checked) {
+      enableTerrain();
+    }
+  })();
+</script>

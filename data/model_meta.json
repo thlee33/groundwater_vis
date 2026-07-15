@@ -1,0 +1,59 @@
+{
+  "model": "wards_trans (Saco/Wards Brook, USGS P1GZFYBK)",
+  "crs_model": "Albers Conic Equal Area (WGS84)",
+  "bbox": {
+    "lonW": -71.03181,
+    "lonE": -70.89501,
+    "latS": 43.93606,
+    "latN": 44.06855
+  },
+  "grid": {
+    "nlay": 5,
+    "nrow": 590,
+    "ncol": 524,
+    "cell_m": 30.48,
+    "active_cells": 528405
+  },
+  "head_source": "initial_heads_STRT(ic6)",
+  "head_range_m": [
+    108.8,
+    477.5
+  ],
+  "surface_range_m": [
+    108.8,
+    477.5
+  ],
+  "layers": [
+    {
+      "layer": 0,
+      "top_mean": 149.9,
+      "botm_mean": 129.6,
+      "k_median": 0.6
+    },
+    {
+      "layer": 1,
+      "top_mean": 129.6,
+      "botm_mean": 109.4,
+      "k_median": 0.3
+    },
+    {
+      "layer": 2,
+      "top_mean": 109.4,
+      "botm_mean": 79.4,
+      "k_median": 0.025
+    },
+    {
+      "layer": 3,
+      "top_mean": 79.4,
+      "botm_mean": 49.4,
+      "k_median": 0.025
+    },
+    {
+      "layer": 4,
+      "top_mean": 49.4,
+      "botm_mean": 19.4,
+      "k_median": 0.025
+    }
+  ],
+  "n_wells": 4
+}

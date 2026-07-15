@@ -1,0 +1,81 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -70.967368,
+     44.0137
+    ]
+   },
+   "properties": {
+    "layer": 1,
+    "row": 279,
+    "col": 232,
+    "z": 102.57,
+    "q_m3d": -1187.8238,
+    "top": 107.95,
+    "botm": 97.2
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -70.968572,
+     44.013649
+    ]
+   },
+   "properties": {
+    "layer": 1,
+    "row": 280,
+    "col": 229,
+    "z": 103.03,
+    "q_m3d": -2456.0517,
+    "top": 108.7,
+    "botm": 97.37
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -70.966437,
+     44.006726
+    ]
+   },
+   "properties": {
+    "layer": 1,
+    "row": 303,
+    "col": 241,
+    "z": 103.67,
+    "q_m3d": -0.8916,
+    "top": 111.54,
+    "botm": 95.79
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -70.965618,
+     44.002604
+    ]
+   },
+   "properties": {
+    "layer": 1,
+    "row": 317,
+    "col": 247,
+    "z": 103.92,
+    "q_m3d": -1889.8095,
+    "top": 111.21,
+    "botm": 96.63
+   }
+  }
+ ]
+}
